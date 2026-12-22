@@ -46,6 +46,7 @@ on '/' alone desyncs the index on ketiv/qere and any multi-word Hebrew cell.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 import os
 import pathlib
 import sqlite3
@@ -155,10 +156,10 @@ def _gather_pairs(pack: sqlite3.Connection, catss: sqlite3.Connection, pivot: st
     on both sides: (latin_word_ids, latin_norms, pivot_target_ids, pivot_toks).
     """
     rows = pack.execute(
-        "SELECT id, catss_verse_id FROM vulgate_verse_map "
+        "SELECT id, catss_verse_id, vul_book, vul_chapter, vul_verse FROM vulgate_verse_map "
         "WHERE pivot=? AND catss_verse_id IS NOT NULL ORDER BY id", (pivot,)
     ).fetchall()
-    for verse_map_id, catss_verse_id in rows:
+    for verse_map_id, catss_verse_id, book, chapter, verse in rows:
         words = pack.execute(
             "SELECT id, norm FROM vulgate_words "
             "WHERE verse_map_id=? ORDER BY position", (verse_map_id,)
@@ -180,6 +181,15 @@ def _gather_pairs(pack: sqlite3.Connection, catss: sqlite3.Connection, pivot: st
         if not latin_ids:
             continue
         toks, tgt_ids, tgt_subs, tgt_kinds = _pivot_tokens(catss, pivot, catss_verse_id)
+        if book == "Is" and (chapter, verse) in ((63, 19), (64, 1)):
+            # A raw build shares a verse ID. A FirstWord build has already
+            # split at לוא. Refuse a stale verse map or unexpected boundary.
+            start = toks.index("לוא") if "לוא" in toks else len(toks)
+            span = slice(start) if chapter == 63 else slice(start, None)
+            toks, tgt_ids, tgt_subs, tgt_kinds = (
+                seq[span] for seq in (toks, tgt_ids, tgt_subs, tgt_kinds))
+            if not toks or toks[0] != ("היינו" if chapter == 63 else "לוא"):
+                raise ValueError(f"Unexpected Isaiah {chapter}:{verse} pivot")
         if not toks:
             continue
         yield latin_ids, latin_norms, tgt_ids, tgt_subs, tgt_kinds, toks
@@ -275,12 +285,20 @@ def align(pack_path: pathlib.Path, catss_db: pathlib.Path,
     if not catss_db.exists():
         raise FileNotFoundError(f"missing catss DB: {catss_db}")
 
-    pack = sqlite3.connect(pack_path)
-    catss = sqlite3.connect(catss_db)
+    with closing(sqlite3.connect(pack_path)) as pack, closing(sqlite3.connect(catss_db)) as catss:
+        with pack:
+            pack.execute("BEGIN")
+            return _replace_links(pack, catss, pivots)
+
+
+def _replace_links(pack, catss, pivots):
+
     # Drop-and-recreate so a schema change (e.g. a new column) always takes
     # effect on a re-run; this table is owned entirely by this step.
     pack.execute("DROP TABLE IF EXISTS vulgate_align")
-    pack.executescript(ALIGN_SCHEMA)
+    for statement in ALIGN_SCHEMA.split(";"):
+        if statement.strip():
+            pack.execute(statement)
 
     stats = {"by_pivot": {}, "links": 0, "intersection": 0, "grown": 0}
 
@@ -317,9 +335,6 @@ def align(pack_path: pathlib.Path, catss_db: pathlib.Path,
         stats["by_pivot"][pivot] = {"verses": len(pairs), "links": plinks}
         stats["links"] += plinks
 
-    pack.commit()
-    pack.close()
-    catss.close()
     return stats
 
 

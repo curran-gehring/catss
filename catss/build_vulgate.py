@@ -76,17 +76,24 @@ CREATE INDEX IF NOT EXISTS idx_vw_norm ON vulgate_words(norm);
 """
 
 
-def _load_catss_verse_index(catss_db: pathlib.Path) -> dict[tuple[str, int, int], int]:
-    """Map (osis, chapter, verse) -> verses.id from the built catss DB."""
+def _load_catss_verse_index(catss_db: pathlib.Path) -> dict[tuple[str, int, int, int], int]:
+    """Map (osis, chapter, verse, part) -> verses.id from the built catss DB."""
     conn = sqlite3.connect(catss_db)
     try:
+        split = any(r[1] == "part" for r in conn.execute("PRAGMA table_info(verses)"))
+        part = "v.part" if split else "1"
         rows = conn.execute(
-            "SELECT b.osis, v.chapter, v.verse, v.id "
+            f"SELECT b.osis, v.chapter, v.verse, {part}, v.id "
             "FROM verses v JOIN books b ON b.id = v.book_id"
         ).fetchall()
     finally:
         conn.close()
-    return {(osis, ch, v): vid for osis, ch, v, vid in rows}
+    index = {(osis, ch, v, part): vid for osis, ch, v, part, vid in rows}
+    # The unsplit CCAT database stores both halves on a single verse.
+    key = ("Isa", 63, 19)
+    if (*key, 1) in index:
+        index.setdefault((*key, 2), index[(*key, 1)])
+    return index
 
 
 def build(raw_root: pathlib.Path, catss_db: pathlib.Path, pack_path: pathlib.Path) -> dict:
@@ -117,7 +124,8 @@ def build(raw_root: pathlib.Path, catss_db: pathlib.Path, pack_path: pathlib.Pat
 
     for vv in parse_vulgate.parse_file(vul_tsv, stats=stats["parse"]):
         catss_verse_id = catss_index.get(
-            (vv.catss_osis, vv.catss_chapter, vv.catss_verse)
+            (vv.catss_osis, vv.catss_chapter, vv.catss_verse,
+             2 if (vv.vul_book, vv.vul_chapter, vv.vul_verse) == ("Is", 64, 1) else 1)
         )
         cur = conn.execute(
             "INSERT INTO vulgate_verse_map "
