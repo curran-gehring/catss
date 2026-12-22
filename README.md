@@ -141,8 +141,8 @@ IDs intact.
 
 Consumers may update each pack separately. Before publishing, run
 `python scripts/keep_pack_ids.py PUBLISHED_DIR REBUILT_DIR OUT_DIR` with
-the `catss.sqlite`, `catss_morph.sqlite` and `vulgate.sqlite` of each set.
-Published rows keep their IDs and only restored rows get new ones, so a
+`catss.sqlite` and `catss_morph.sqlite` in both sets and the rebuilt
+`vulgate.sqlite`. Published rows keep their IDs and only restored rows get new ones, so a
 mix of old and new packs still resolves to the right text. It refuses a
 rebuild that lost or changed a published row.
 
