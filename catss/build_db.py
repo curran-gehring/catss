@@ -37,6 +37,7 @@ Schema (SQLite):
     id                INTEGER PRIMARY KEY
     verse_id          INTEGER NOT NULL REFERENCES verses(id)
     position          INTEGER NOT NULL         -- 1-based word-in-verse
+    range_end         INTEGER                  -- last verse of a joined range, otherwise NULL
     subverse          TEXT                     -- 'a'.. for LXX-addition words; NULL = canonical
     surface_beta      TEXT NOT NULL
     surface_unicode   TEXT NOT NULL
@@ -100,6 +101,7 @@ CREATE TABLE IF NOT EXISTS lxx_morph (
     id               INTEGER PRIMARY KEY,
     verse_id         INTEGER NOT NULL REFERENCES verses(id),
     position         INTEGER NOT NULL,
+    range_end        INTEGER,          -- last verse of a joined range, otherwise NULL
     subverse         TEXT,             -- 'a'.. for LXX-addition words (Esth 1:1a); NULL = canonical verse text
     surface_beta     TEXT NOT NULL,
     surface_unicode  TEXT NOT NULL,
@@ -252,6 +254,22 @@ def _morph_book_remap(stem: str, book_id: int, chapter: int) -> tuple[int, int]:
     return book_id, chapter
 
 
+def _decode_lemma(beta: str | None, parse_code: str) -> str | None:
+    """CCAT overloads '+' for diaeresis and a boundary between lemmas."""
+    if not beta:
+        return None
+    # A compound parse (C+RPNS) signals crasis even after iota (KAI/+E)GW/).
+    # Names in Hosea and DE/KA+E(/C also join lemmas with a simple parse.
+    # A diaeresis can occur only on iota/upsilon (including PRWI/+).
+    if "+" in beta:
+        parts = beta.split("+")
+        if "+" in parse_code.split()[0] or all(
+            not part.rstrip("/\\=").endswith(("I", "U")) for part in parts[:-1]
+        ):
+            return "+".join(greek_to_unicode(part) for part in parts)
+    return greek_to_unicode(beta)
+
+
 def _load_lxxmorph(conn: sqlite3.Connection, mlxx_dir: pathlib.Path, stats: dict) -> None:
     for b in bookreg.all_books():
         if not b.mlxx_files:
@@ -275,17 +293,17 @@ def _load_lxxmorph(conn: sqlite3.Connection, mlxx_dir: pathlib.Path, stats: dict
                     try:
                         conn.execute(
                             "INSERT INTO lxx_morph "
-                            "(verse_id, position, subverse, surface_beta, "
+                            "(verse_id, position, range_end, subverse, surface_beta, "
                             " surface_unicode, parse_code, lemma_beta, lemma_unicode) "
-                            "VALUES (?,?,?,?,?,?,?,?)",
+                            "VALUES (?,?,?,?,?,?,?,?,?)",
                             (
                                 verse_id, start_pos + w.position,
-                                mverse.subverse,
+                                mverse.range_end, mverse.subverse,
                                 w.surface_beta,
                                 greek_to_unicode(w.surface_beta),
                                 w.parse_code or None,
                                 w.lemma_beta or None,
-                                greek_to_unicode(w.lemma_beta) if w.lemma_beta else None,
+                                _decode_lemma(w.lemma_beta, w.parse_code),
                             ),
                         )
                         stats["morph_words"] += 1

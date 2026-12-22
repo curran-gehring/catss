@@ -142,3 +142,31 @@ def test_split_slim_build(raw, tmp_path):
     assert stats["morph"]["rows"]["lxx_morph"] == 6
     assert stats["morph"]["rows"]["alignments"] is None
     assert stats["base"]["integrity"] == stats["morph"]["integrity"] == "ok"
+
+
+@pytest.mark.parametrize("slim", [False, True])
+def test_joined_lemmas_and_missing_lemma_survive_build(raw, tmp_path, slim):
+    from catss.query import CATSS
+
+    morph = raw / "lxxmorph"
+    (morph / "52.Jer1.mlxx").write_text(
+        "Jer 7:27/28\n" + _mlxx_line("KAI", "C", "KAI/") + "\n")
+    (morph / "57.Ezek1.mlxx").write_text(
+        "Ezek 9:11\n" + _mlxx_line("MOI", "RP  DS", "") + "\n")
+    (morph / "01.Gen.1.mlxx").write_text(
+        "Gen 20:6\n" + _mlxx_line("KA)GW", "C+RPNS", "KAI/+E)GW/") + "\n"
+        + _mlxx_line("*SEMEI+", "N", "*SEMEI+") + "\n"
+        + _mlxx_line("*LAO/S-MOU", "N   NSM", "LAO/S+E)GW/") + "\n")
+    db = tmp_path / "test.db"
+    build_db.build(raw, db, slim=slim)
+    q = CATSS(db)
+    try:
+        assert [w.lemma_unicode for w in q.lookup_verse("Gen", 20, 6).lxx_morph] == [
+            "καί+ἐγώ", "Σεμεϊ", "λαός+ἐγώ"]
+        word, = q.lookup_verse("Ezek", 9, 11).lxx_morph
+        assert (word.surface_unicode, word.parse_code, word.lemma_unicode) == (
+            "μοι", "RP  DS", None)
+        word, = q.lookup_verse("Jer", 7, 27).lxx_morph
+        assert word.range_end == 28
+    finally:
+        q.conn.close()

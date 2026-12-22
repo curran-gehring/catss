@@ -18,9 +18,7 @@ Example (BETA):
   E)POI/HSEN    V AAI3S     POIE/W
   ...
 
-We parse permissively — CATSS .mlxx files use whitespace runs rather than
-strict tabs, so we split on /\s{2,}/ and fall back to single-space splits
-on short lines.
+The corpus uses fixed-width columns. Short fixtures may use whitespace.
 """
 from __future__ import annotations
 
@@ -42,7 +40,7 @@ from typing import Iterator
 # can tell addition text from the canonical verse.
 # A verse range ("TobS 9:3-4", "Dan 5:26-28") files under its first verse.
 VERSE_HEADER = re.compile(
-    r"^\s*([0-9A-Za-z][0-9A-Za-z/]*)\s+(?:(\d+):)?(\d+)(?:-\d+)?([a-z])?\s*$")
+    r"^\s*([0-9A-Za-z][0-9A-Za-z/]*)\s+(?:(\d+|Prolog):)?(\d+)(?:[-/](\d+))?([a-z])?\s*$")
 
 # A bare book token on its own line ("Od", "PsSol", "EpJer", "Lam", "Bel",
 # "Dan") introduces a SUPERSCRIPTION/title block — the ode/psalm title or
@@ -59,7 +57,7 @@ class MorphWord:
     position: int               # 1-based word-in-verse index
     surface_beta: str
     parse_code: str             # e.g. "V AAI3S", "N2 DSF"
-    lemma_beta: str
+    lemma_beta: str | None
 
 
 @dataclass
@@ -69,6 +67,7 @@ class MorphVerse:
     verse: int
     subverse: str | None = None   # 'a'.. for LXX-addition blocks (Esth 1:1a)
     words: list[MorphWord] = field(default_factory=list)
+    range_end: int | None = None
 
 
 def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
@@ -82,12 +81,6 @@ def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
         for line_no, raw in enumerate(fh, 1):
             line = raw.rstrip("\r\n")
             if not line.strip():
-                if current is not None and current.words:
-                    yield current
-                    current = None
-                    word_pos = 0
-                # an open title buffer survives blank lines — it is closed
-                # by the ref header that follows it
                 continue
 
             m = VERSE_HEADER.match(line)
@@ -96,7 +89,12 @@ def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
                     yield current
                 book = m.group(1).strip()
                 # group(2) (chapter) is None for single-chapter books → ch 1.
-                chapter = int(m.group(2)) if m.group(2) else 1
+                if m.group(2) == "Prolog":
+                    if book != "Sir":
+                        raise ValueError(f"{path}:{line_no}: unknown prologue {line!r}")
+                    chapter = 0
+                else:
+                    chapter = int(m.group(2) or 1)
                 if title_words:
                     # superscription belongs to the chapter this header opens
                     yield MorphVerse(book=title_book, chapter=chapter,
@@ -106,7 +104,8 @@ def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
                 last_chapter = chapter
                 current = MorphVerse(book=book, chapter=chapter,
                                      verse=int(m.group(3)),
-                                     subverse=m.group(4))
+                                     subverse=m.group(5),
+                                     range_end=int(m.group(4)) if m.group(4) else None)
                 word_pos = 0
                 continue
 
@@ -114,6 +113,8 @@ def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
             if bm and (last_book is None or bm.group(1) == last_book):
                 if current is not None and current.words:
                     yield current
+                if title_words:
+                    raise ValueError(f"{path}:{line_no}: consecutive title blocks")
                 current = None
                 title_book = bm.group(1)
                 title_words = []
@@ -123,7 +124,7 @@ def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
             target = title_words if title_words is not None else (
                 current.words if current is not None else None)
             if target is None:
-                continue
+                raise ValueError(f"{path}:{line_no}: missing verse header before {line!r}")
 
             # CATSS .mlxx is a fixed-width format:
             #   cols  0-24   surface (25 chars, space-padded)
@@ -139,17 +140,15 @@ def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
                 surface = line[0:25].rstrip()
                 parse_code = line[25:35].strip()
                 tail = line[35:].strip()
-                if not tail:
-                    continue
                 tail_parts = tail.split(None, 1)
-                lemma = tail_parts[0]
+                lemma = tail_parts[0] if tail_parts else None
                 preverb = tail_parts[1] if len(tail_parts) > 1 else None
                 if preverb:
                     parse_code = f"{parse_code} +{preverb}"
             else:
                 parts = line.strip().split()
-                if len(parts) < 3:
-                    continue
+                if len(parts) < 3 or ":" in line:
+                    raise ValueError(f"{path}:{line_no}: unrecognized row {line!r}")
                 surface = parts[0]
                 parse_code = parts[1]
                 lemma = parts[2]
@@ -157,6 +156,8 @@ def parse_file(path: pathlib.Path) -> Iterator[MorphVerse]:
                 if preverb:
                     parse_code = f"{parse_code} +{preverb}"
 
+            if not surface or " " in surface or not parse_code:
+                raise ValueError(f"{path}:{line_no}: invalid word {line!r}")
             word_pos += 1
             target.append(MorphWord(
                 line_no=line_no,

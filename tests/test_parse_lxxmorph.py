@@ -43,7 +43,7 @@ def test_basic_verse(tmp_path):
     ("EpJer 7", 1, 7),        # single-chapter book, no chapter prefix
     ("SusTh 12", 1, 12),
     ("Bel 2", 1, 2),
-    ("Esth 1:1a", 1, 1),      # subverse letter accepted and discarded
+    ("Esth 1:1a", 1, 1),      # subverse letter retained
 ])
 def test_header_formats(tmp_path, header, expect_ch, expect_v):
     verses = _parse(tmp_path, [header, _line("KAI\\", "C", "KAI/")])
@@ -113,16 +113,26 @@ def test_bare_header_starts_superscription_as_verse_0(tmp_path):
     ]
 
 
-def test_bare_token_not_matching_book_is_ignored_mid_file(tmp_path):
-    # a stray single-token data line must NOT become a title header
-    verses = _parse(tmp_path, [
-        "Gen 1:1",
-        _line("E)N", "P", "E)N"),
-        "STRAYTOKEN",
-        _line("KAI\\", "C", "KAI/"),
-    ])
-    assert len(verses) == 1
-    assert [w.surface_beta for w in verses[0].words] == ["E)N", "KAI\\"]
+@pytest.mark.parametrize("lines", [
+    ["Gen 1:1", "STRAYTOKEN"],
+    ["Jer 7:27?", _line("E)N", "P", "E)N")],
+    [_line("E)N", "P", "E)N")],
+])
+def test_unclassified_lines_report_the_source(tmp_path, lines):
+    with pytest.raises(ValueError, match=r"fixture.mlxx:\d+:"):
+        _parse(tmp_path, lines)
+
+
+@pytest.mark.parametrize("header,chapter,verse,end", [
+    ("Sir Prolog:36", 0, 36, None),
+    ("Jer 7:27/28", 7, 27, 28),
+    ("Bel 31/32", 1, 31, 32),
+    ("Sus 7/8", 1, 7, 8),
+    ("Dan 5:26-28", 5, 26, 28),
+])
+def test_joined_verses_and_prologue(tmp_path, header, chapter, verse, end):
+    block, = _parse(tmp_path, [header, _line("E)N", "P", "E)N")])
+    assert (block.chapter, block.verse, block.range_end) == (chapter, verse, end)
 
 
 def test_data_lines_never_match_header():

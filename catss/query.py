@@ -60,6 +60,7 @@ class MorphWord:
     parse_code: str | None
     lemma_beta: str | None
     lemma_unicode: str | None
+    range_end: int | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +137,7 @@ class CATSS:
         morph = [
             MorphWord(
                 position=m["position"],
+                range_end=_col(m, "range_end"),
                 subverse=_col(m, "subverse"),
                 surface_beta=_col(m, "surface_beta"),
                 surface_unicode=m["surface_unicode"],
