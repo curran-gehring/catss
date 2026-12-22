@@ -124,3 +124,16 @@ def test_repeated_verse_blocks_yield_separately(tmp_path):
         Y$(YHW\tHSAIOU
         """)
     assert [(v.chapter, v.verse) for v in verses] == [(1, 1), (1, 1)]
+
+
+def test_blank_line_inside_verse_preserves_rows(tmp_path):
+    first, second = _parse(tmp_path,
+        "Ps 72:16\nYHY\tE)/STAI\n\nPST BR\tSTH/RIGMA [71.16]\n"
+        "Ps 72:17\nYHY\tE)/STAI\n")
+    assert [r.line_no for r in first.rows] == [2, 4]
+    assert [r.line_no for r in second.rows] == [6]
+
+
+def test_no_silent_orphan_parallel_rows(tmp_path):
+    with pytest.raises(ValueError, match=r"fixture.par:1:"):
+        _parse(tmp_path, "PL)YH\tFELEI+A\n")
