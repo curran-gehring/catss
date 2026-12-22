@@ -117,7 +117,8 @@ always query using the composite key `(book, chapter, verse, position)`.
   Search for the complete joined lemma to retrieve that form.
 - **Rebuild dependent packs together.** Restoring previously omitted
   rows changes numeric IDs. Regenerate links to alignment and morphology
-  rows against the exact databases that consumers will use.
+  rows against the exact databases that consumers will use. To replace
+  published packs, also keep their IDs (see "Checking linked packs").
 - **Superscriptions are verse 0 in the morphology.** Ode/psalm titles and
   book prefaces (Odes, Psalms of Solomon, EpJer, Lamentations, Bel, OG
   Daniel) are stored as verse 0 of the chapter they introduce. This is
@@ -136,7 +137,16 @@ Build the OT verse map against the final base database. Latin Isaiah 64:1
 uses part 2 of Hebrew 63:19 where available. The aligner also handles
 the original unsplit Hebrew verse. For split packs, align against a
 combined copy of the final alignment and morphology tables with their
-IDs intact. To check every linked token against the resulting packs, run
+IDs intact.
+
+Consumers may update each pack separately. Before publishing, run
+`python scripts/keep_pack_ids.py PUBLISHED_DIR REBUILT_DIR OUT_DIR` with
+the `catss.sqlite`, `catss_morph.sqlite` and `vulgate.sqlite` of each set.
+Published rows keep their IDs and only restored rows get new ones, so a
+mix of old and new packs still resolves to the right text. It refuses a
+rebuild that lost or changed a published row.
+
+To check every linked token against the resulting packs, run
 
 ```bash
 FW_VULGATE=vulgate.sqlite FW_CATSS=catss.sqlite FW_CATSS_MORPH=catss_morph.sqlite \
