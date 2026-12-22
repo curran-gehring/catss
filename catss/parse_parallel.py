@@ -83,9 +83,7 @@ def parse_file(path: pathlib.Path) -> Iterator[Verse]:
         for line_no, raw in enumerate(fh, 1):
             line = raw.rstrip("\n").rstrip("\r")
             if not line.strip():
-                if current is not None and current.rows:
-                    yield current
-                    current = None
+                # Some verses (e.g. Ps 72:16) continue after a blank line.
                 continue
 
             m = VERSE_HEADER.match(line)
@@ -100,8 +98,9 @@ def parse_file(path: pathlib.Path) -> Iterator[Verse]:
                 continue
 
             if current is None:
-                # stray line before first header — skip
-                continue
+                raise ValueError(f"{path}:{line_no}: missing verse header before {line!r}")
+            if re.fullmatch(r"\s*[0-9A-Za-z/]+ +\d+:\S+\s*", line):
+                raise ValueError(f"{path}:{line_no}: unsupported verse header {line!r}")
 
             row = _parse_row(line, line_no)
             if row is not None:

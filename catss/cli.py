@@ -130,6 +130,7 @@ def _verse_as_dict(v) -> dict:
             {
                 "position": m.position,
                 "subverse": m.subverse,
+                "range_end": m.range_end,
                 "surface": m.surface_unicode,
                 "parse": m.parse_code,
                 "lemma": m.lemma_unicode,

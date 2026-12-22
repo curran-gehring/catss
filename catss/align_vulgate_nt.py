@@ -17,6 +17,8 @@ Method (docs/nt-latin-design.md, decision 4):
       0.5  grown link whose (Latin lemma, Greek lemma) pair is an intersection
            link at least `min_support` times in the whole corpus
       --   every other grown link is dropped
+  * A participle with an auxiliary can share a single Greek verb. These
+    links carry method participle-aux, with 0.5 for inferred additions.
 
   nt_align
     id              INTEGER PRIMARY KEY
@@ -34,6 +36,7 @@ Greek verse holding most of their links.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import pathlib
 import sqlite3
 import sys
@@ -163,6 +166,69 @@ def tier(lines: list[Line], min_support: int = 3) -> list[dict[tuple[int, int], 
     return out
 
 
+def _repair_auxiliaries(unit: UnitText, kept: dict[tuple[int, int], float],
+                        auxiliaries: set[int], greek_pos: dict) -> set[tuple[int, int]]:
+    """Share the Greek verb in a Latin participle + sum construction.
+
+    Require a unique participle anchor. Repair an adjacent article, or
+    a missing/weak non-verbal link when the anchor is a finite indicative.
+    Preserve separate verbs, multiple targets and cross-verse boundaries.
+    """
+    targets = {}
+    for i, j in kept:
+        targets.setdefault(i, []).append(j)
+    repaired = set()
+    for i, wid in enumerate(unit.latin_word_ids):
+        if wid not in auxiliaries or len(targets.get(i-1, [])) != 1:
+            continue
+        anchor = targets[i-1][0]
+        ref = unit.greek_refs[anchor][:4]
+        tag = greek_pos.get(ref, "")
+        if not tag.startswith("V-"):
+            continue
+        indicative = tag.split("-")[1].endswith("I")
+        current = targets.get(i, [])
+        if not current:
+            if not indicative or kept[i-1, anchor] != 1.0:
+                continue
+            confidence = 0.5
+        elif len(current) == 1:
+            j = current[0]
+            cur = unit.greek_refs[j][:4]
+            if ref[:3] != cur[:3]:
+                continue
+            confidence = kept[i, j]
+            pos = greek_pos.get(cur, "")
+            article = j == anchor + 1 and pos.startswith("T-")
+            weak = (indicative and confidence < 1 and 0 < j - anchor <= 2
+                    and pos.startswith(("A-", "T-")))
+            if not (article or weak):
+                continue
+            del kept[i, j]
+        else:
+            continue
+        kept[i, anchor] = min(confidence, kept[i-1, anchor])
+        repaired.add((i, anchor))
+    return repaired
+
+
+def _grammar(pack: pathlib.Path, interlinear: pathlib.Path):
+    with contextlib.closing(sqlite3.connect(pack)) as db:
+        auxiliaries = {wid for wid, in db.execute(
+            "SELECT w.id FROM vulgate_words w JOIN vulgate_words p"
+            " ON p.verse_map_id=w.verse_map_id AND p.position=w.position-1"
+            " WHERE w.lemma='sum' AND w.morph LIKE 'AUX|%'"
+            " AND p.morph LIKE '%VerbForm=Part%' AND p.latin_only=0 AND w.latin_only=0")}
+    if not auxiliaries:
+        return set(), {}
+    with contextlib.closing(sqlite3.connect(f"file:{interlinear}?mode=ro", uri=True)) as db:
+        pos = {(b, c, v, p): tag for b, c, v, p, tag in db.execute(
+            "SELECT book_id, chapter, verse, word_position, morphology"
+            " FROM interlinear_words WHERE source='SBLGNT' AND"
+            " (morphology LIKE 'V-%' OR morphology LIKE 'T-%' OR morphology LIKE 'A-%')")}
+    return auxiliaries, pos
+
+
 def refine_homes(homes: dict[int, tuple[int, int]], links: dict[int, list[tuple[int, int]]]):
     """Each verse's home becomes the Greek verse most of its links land in
     (ties: the earlier verse); a verse with no links keeps its home."""
@@ -210,6 +276,7 @@ def align(pack: pathlib.Path, interlinear: pathlib.Path, ot_pack: pathlib.Path |
     for k, ln in enumerate(corpus):
         ln.links = align_vulgate._gdf(fwd[k], rev[k], len(ln.lat), len(ln.grk))
     tiers = tier(corpus, min_support)
+    auxiliaries, greek_pos = _grammar(pack, interlinear)
 
     stats = {"units": len(units), "ot_lines": len(extra), "links": 0, "conf_1": 0, "conf_05": 0,
              "dropped_grown": 0}
@@ -226,11 +293,13 @@ def align(pack: pathlib.Path, interlinear: pathlib.Path, ot_pack: pathlib.Path |
         verse_links: dict[int, list[tuple[int, int]]] = {}
         for u, ln, kept in zip(units, lines, tiers):
             stats["dropped_grown"] += len(ln.links) - len(kept)
+            repaired = _repair_auxiliaries(u, kept, auxiliaries, greek_pos)
             for (i, j), conf in kept.items():
                 bk, ch, v, pos, surface = u.greek_refs[j]
                 conn.execute("INSERT INTO nt_align (vulgate_word_id, book_id, chapter, verse, word_position,"
                              " greek_surface, confidence, method) VALUES (?,?,?,?,?,?,?,?)",
-                             (u.latin_word_ids[i], bk, ch, v, pos, surface, conf, METHOD))
+                             (u.latin_word_ids[i], bk, ch, v, pos, surface, conf,
+                              "participle-aux" if (i, j) in repaired else METHOD))
                 verse_links.setdefault(u.latin_vm_ids[i], []).append((ch, v))
                 stats["links"] += 1
                 stats["conf_1" if conf == 1.0 else "conf_05"] += 1

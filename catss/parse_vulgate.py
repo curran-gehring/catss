@@ -142,6 +142,10 @@ def _map_ref(abbrev: str, chapter: int, verse: int) -> tuple[str, int, int] | No
     # CATSS verse counts) — without them an entire chapter of each book would
     # orphan. Sporadic single-verse drift in other books (Num 16/17, Sirach,
     # Tobit, Judith) is left to orphan: no clean closed-form remap exists.
+    if osis == "Isa" and chapter == 64:
+        # Utinam dirumperes starts the second half of Hebrew 63:19.
+        # The remaining eleven Latin verses correspond to MT 64:1–11.
+        return ("Isa", 63, 19) if verse == 1 else ("Isa", 64, verse - 1)
     if osis == "Joel":
         if chapter == 2 and verse >= 28:
             return ("Joel", 3, verse - 27)   # Vulg 2:28-32 -> MT 3:1-5

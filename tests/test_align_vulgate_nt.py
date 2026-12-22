@@ -104,3 +104,42 @@ def test_failed_rebuild_keeps_the_previous_links(tmp_path, monkeypatch):
     c = sqlite3.connect(pack)
     assert c.execute("SELECT COUNT(*) FROM nt_align").fetchone()[0] == before
     c.close()
+
+
+@pytest.mark.parametrize("part,aux,verb,article", [
+    ("persecuti", "sunt", "ἐδίωξαν", "τοὺς"),
+    ("venturus", "est", "ἐρχόμενος,", "ὁ"),
+])
+def test_participle_and_auxiliary_share_verb(tmp_path, part, aux, verb, article):
+    pack = _pack(tmp_path)
+    il = tmp_path / "bible_interlinear.sqlite"
+    with sqlite3.connect(pack) as db:
+        db.execute("UPDATE vulgate_words SET surface=?, morph='VERB|VerbForm=Part' WHERE id=1", (part,))
+        db.execute("UPDATE vulgate_words SET surface=?, lemma='sum', morph='AUX|VerbForm=Fin' WHERE id=2", (aux,))
+    with sqlite3.connect(il) as db:
+        db.execute("ALTER TABLE interlinear_words ADD COLUMN morphology TEXT")
+        db.execute("UPDATE interlinear_words SET surface_text=?, morphology='V-AAI-3P' WHERE id=1", (verb,))
+        db.execute("UPDATE interlinear_words SET surface_text=?, morphology='T-APM' WHERE id=2", (article,))
+    unit = next(an.unit_corpus(pack, il))
+    grammar = an._grammar(pack, il)
+    links = {(0, 0): 0.5, (1, 1): 1.0}
+    assert an._repair_auxiliaries(unit, links, *grammar) == {(1, 0)}
+    assert links == {(0, 0): 0.5, (1, 0): 0.5}
+    missing = {(0, 0): 1}
+    assert an._repair_auxiliaries(unit, missing, *grammar) == {(1, 0)}
+    assert missing[1, 0] == 0.5
+    grammar[1][(43, 1, 1, 4)] = "A-NSN"
+    weak = {(0, 0): 1, (1, 2): 0.5}
+    assert an._repair_auxiliaries(unit, weak, *grammar) == {(1, 0)}
+    assert weak == missing
+    assert not an._repair_auxiliaries(unit, {(0, 0): 1, (1, 2): 1}, *grammar)
+    # Ambiguous anchors and separate Greek verses must not transfer a link.
+    assert not an._repair_auxiliaries(unit, {(0, 0): 1, (0, 2): 1, (1, 1): 1}, *grammar)
+    unit.greek_refs[1] = (43, 1, 2, 2, article)
+    grammar[1][(43, 1, 2, 2)] = "T-NSM"
+    assert not an._repair_auxiliaries(unit, {(0, 0): 1, (1, 1): 1}, *grammar)
+
+
+def test_romans_repeated_omnes_is_excluded_only_in_second_phrase():
+    spans = b.load_spans(b.DATA / "nt_latin_only_words.tsv")
+    assert (10, 12, "et super omnes") in spans[45, 3, 22]
